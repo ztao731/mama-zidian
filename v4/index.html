@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>字源识字 — 31~35关</title>
+<title>字源识字 — 31~40关</title>
 <style>
 *{margin:0;padding:0;box-sizing:border-box}
 body{font-family:'PingFang SC','Microsoft YaHei',sans-serif;background:linear-gradient(135deg,#fef9f0 0%,#fdf2e9 100%);color:#3d3226;min-height:100vh;padding:30px 20px}
@@ -34,7 +34,7 @@ body{font-family:'PingFang SC','Microsoft YaHei',sans-serif;background:linear-gr
   <div class="header">
     <div class="icon">字</div>
     <h1>字源识字</h1>
-    <div class="sub">学汉字，懂故事 · 第31~35关</div>
+    <div class="sub">学汉字，懂故事 · 第31~40关</div>
   </div>
   
   <div class="tabs">
@@ -62,6 +62,11 @@ const levels = [
   {id:33, chars:'矿硬破研<br>确砍碎短', title:'石字旁',sub:'石'},
   {id:34, chars:'蛇蜜蛙蝶<br>蚁虹蝴蟹', title:'虫字旁',sub:'虫'},
   {id:35, chars:'笔等第答<br>简笑篮算', title:'竹字头',sub:'竹'},
+  {id:36, chars:'衫裤裙被<br>补袜初袖', title:'衣字旁',sub:'衤'},
+  {id:37, chars:'饭饥饱饿<br>饺饼馒馆', title:'食字旁',sub:'饣'},
+  {id:38, chars:'狗猫狐狼<br>猪猴狮独', title:'反犬旁',sub:'犭'},
+  {id:39, chars:'红绿线绳<br>织结经组', title:'绞丝旁',sub:'纟'},
+  {id:40, chars:'钅火石虫竹<br>衤饣犭纟', title:'综合复习',sub:'汇总'},
 ];
 
 let currentTab = 'all';
@@ -69,7 +74,7 @@ let currentTab = 'all';
 function isDone(id) {
   const learned = JSON.parse(localStorage.getItem('zidian_lv'+id+'_learned')||'[]');
   if (learned.length === 0) return false;
-  const total = 8;
+  const total = (id===40)?9:8;
   return learned.length >= total;
 }
 
