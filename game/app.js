@@ -1,0 +1,413 @@
+'use strict';
+
+/* ================= 基础设置 ================= */
+const LEVEL_COUNT = 10;
+const ROUND_SIZE = 12;
+const STORE_KEY = 'hanzi_game_v1';
+
+const LEVEL_CHARS = [
+  '日月山水火人目口手',
+  '木牛羊马鱼鸟虫门',
+  '雨云电田石竹车舟',
+  '休看明林从众尖尘',
+  '男妇家安字名好心',
+  '北信坐友美长短小',
+  '一上下本末刀刃中',
+  '爸妈姐妹草花饭',
+  '你他们做何体',
+  '河海洋洗江湖'
+];
+
+let progress = loadProgress();
+let levelCache = {};
+let current = null;
+let deferredInstallPrompt = null;
+
+/* ================= 工具 ================= */
+function $(sel, root) { return (root || document).querySelector(sel); }
+function $all(sel, root) { return Array.from((root || document).querySelectorAll(sel)); }
+
+function shuffle(a) {
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+}
+function esc(s) {
+  return String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+}
+
+/* ================= 进度 ================= */
+function loadProgress() {
+  try {
+    const p = JSON.parse(localStorage.getItem(STORE_KEY));
+    if (p && p.stars) return p;
+  } catch (e) {}
+  return { stars: {} };
+}
+function saveProgress() {
+  try { localStorage.setItem(STORE_KEY, JSON.stringify(progress)); } catch (e) {}
+}
+
+/* ================= 音频 ================= */
+let curAudio = null;
+let curAudioUrl = null;
+const uiAudio = {};
+
+function stopAudio() {
+  if (curAudio) { try { curAudio.pause(); } catch (e) {} curAudio = null; }
+  if (curAudioUrl) { try { URL.revokeObjectURL(curAudioUrl); } catch (e) {} curAudioUrl = null; }
+}
+
+function playB64(b64) {
+  if (!b64) return;
+  stopAudio();
+  try {
+    const bin = atob(b64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    const blob = new Blob([bytes], { type: 'audio/mpeg' });
+    curAudioUrl = URL.createObjectURL(blob);
+    curAudio = new Audio(curAudioUrl);
+    curAudio.play().catch(() => {});
+  } catch (e) {}
+}
+
+function playUi(name) {
+  stopAudio();
+  try {
+    if (!uiAudio[name]) uiAudio[name] = new Audio('./audio/' + name + '.mp3');
+    uiAudio[name].currentTime = 0;
+    uiAudio[name].play().catch(() => {});
+  } catch (e) {}
+}
+
+/* ================= 数据加载 ================= */
+async function loadLevel(n) {
+  if (levelCache[n]) return levelCache[n];
+  const r = await fetch('./data/level' + n + '.json');
+  if (!r.ok) throw new Error('load fail ' + n);
+  const d = await r.json();
+  levelCache[n] = d;
+  return d;
+}
+
+/* 每轮抽 12 题：每个字至少一题，多义字优先出"看句选义" */
+function pickQuestions(level) {
+  const pool = level.pool;
+  const chosen = [];
+  const used = new Set();
+  const byChar = {};
+  pool.forEach(q => { (byChar[q.char] = byChar[q.char] || []).push(q); });
+  const pick = arr => arr[Math.floor(Math.random() * arr.length)];
+
+  level.chars.forEach(ch => {
+    const cands = (byChar[ch] || []).filter(q => !used.has(q.id));
+    if (!cands.length) return;
+    const meanings = cands.filter(q => q.type === 'meaning');
+    let q;
+    if (meanings.length && Math.random() < 0.65) q = pick(meanings);
+    else q = pick(cands);
+    used.add(q.id);
+    chosen.push(q);
+  });
+
+  const rest = shuffle(pool.filter(q => !used.has(q.id)));
+  while (chosen.length < ROUND_SIZE && rest.length) {
+    const q = rest.pop();
+    chosen.push(q);
+    used.add(q.id);
+  }
+  return shuffle(chosen);
+}
+
+/* ================= 首页 ================= */
+function renderHome() {
+  stopAudio();
+  current = null;
+  const stars = progress.stars || {};
+  const totalStars = Object.keys(stars).reduce((s, k) => s + (stars[k] || 0), 0);
+
+  let cards = '';
+  for (let n = 1; n <= LEVEL_COUNT; n++) {
+    const st = stars[n] || 0;
+    const starStr = '⭐'.repeat(st) + '☆'.repeat(3 - st);
+    cards += `
+      <button class="level-card" data-level="${n}">
+        <div class="lv-top">
+          <span class="lv-no">第${n}关</span>
+          <span class="lv-stars">${starStr}</span>
+        </div>
+        <div class="lv-chars">${LEVEL_CHARS[n - 1]}</div>
+      </button>`;
+  }
+
+  $('#app').innerHTML = `
+    <div class="home">
+      <header class="home-head">
+        <h1>汉字小闯关</h1>
+        <p class="home-sub">玩一玩 · 学汉字</p>
+      </header>
+      <div class="star-total"><span class="star-icon">⭐</span>${totalStars} / ${LEVEL_COUNT * 3}</div>
+      <div class="level-grid">${cards}</div>
+      <footer class="home-foot">
+        <button class="link-btn" id="helpBtn">❓ 怎么玩</button>
+        <button class="link-btn" id="installBtn" style="display:none">📲 安装到桌面</button>
+      </footer>
+    </div>`;
+
+  $all('.level-card').forEach(b => {
+    b.onclick = () => startLevel(parseInt(b.dataset.level, 10));
+  });
+  $('#helpBtn').onclick = showHelp;
+  const ib = $('#installBtn');
+  if (deferredInstallPrompt) {
+    ib.style.display = '';
+    ib.onclick = () => {
+      deferredInstallPrompt.prompt();
+      deferredInstallPrompt.userChoice.then(() => {
+        deferredInstallPrompt = null;
+        ib.style.display = 'none';
+      });
+    };
+  }
+}
+
+function showHelp() {
+  const div = document.createElement('div');
+  div.className = 'overlay';
+  div.innerHTML = `
+    <div class="modal">
+      <h2>怎么玩？</h2>
+      <ol>
+        <li>点一个关卡，开始闯关</li>
+        <li>每题先听语音，再点答案</li>
+        <li>答对有星星，答错没关系，看看正确答案就好</li>
+      </ol>
+      <p class="install-tip">
+        安卓手机：用 Chrome / 浏览器打开，点右上角菜单 →「添加到主屏幕 / 安装应用」<br>
+        苹果手机：用 Safari 打开，点下方「分享」→「添加到主屏幕」
+      </p>
+      <button class="close-btn">知道啦</button>
+    </div>`;
+  document.body.appendChild(div);
+  div.querySelector('.close-btn').onclick = () => div.remove();
+  div.onclick = e => { if (e.target === div) div.remove(); };
+}
+
+/* ================= 开始一关 ================= */
+async function startLevel(n, overrideQuestions, isReview) {
+  stopAudio();
+  $('#app').innerHTML = '<div class="loading">正在打开第' + n + '关…</div>';
+  let level;
+  try {
+    level = await loadLevel(n);
+  } catch (e) {
+    $('#app').innerHTML = '<div class="loading">加载失败，请检查网络后再试<br><br><button class="secondary-btn" onclick="renderHome()">回首页</button></div>';
+    return;
+  }
+  const questions = overrideQuestions ? overrideQuestions.slice() : pickQuestions(level);
+  current = {
+    level: n,
+    questions,
+    idx: 0,
+    firstCorrect: 0,
+    wrong: [],
+    answered: false,
+    isReview: !!isReview
+  };
+  renderQuestion();
+}
+
+/* ================= 答题 ================= */
+function renderQuestion() {
+  const q = current.questions[current.idx];
+  const total = current.questions.length;
+  const idx = current.idx;
+  current.answered = false;
+
+  const tagMap = { meaning: '看句子 · 选意思', listen: '听一听 · 选哪个字', fill: '填一填 · 选个字' };
+
+  let bodyHtml = '';
+  if (q.type === 'meaning') {
+    bodyHtml = `
+      <div class="q-char">${esc(q.char)}<span class="q-pinyin">${esc(q.pinyin || '')}</span></div>
+      <div class="q-sentence">${hlText(q.text, q.char)}</div>`;
+  } else {
+    bodyHtml = `<div class="q-sentence q-sentence-big">${blankify(q.text)}</div>`;
+  }
+  const hint = q.type !== 'meaning' && q.pinyin ? `<div class="q-hint">读音：${esc(q.pinyin)}</div>` : '';
+
+  const opts = q.options.map((o, i) =>
+    `<button class="opt ${q.type === 'meaning' ? '' : 'opt-char'}" data-i="${i}">${esc(o)}</button>`
+  ).join('');
+
+  const isLast = idx === total - 1;
+
+  $('#app').innerHTML = `
+    <div class="play">
+      <header class="play-head">
+        <button class="back-btn" id="backBtn" aria-label="回首页">←</button>
+        <div class="play-title">第${current.level}关${current.isReview ? ' · 错题' : ''}</div>
+        <div class="play-progress">${idx + 1} / ${total}</div>
+      </header>
+      <div class="progress-track"><div class="progress-fill" style="width:${Math.round(idx / total * 100)}%"></div></div>
+      <main class="play-main">
+        <div class="q-tag">${tagMap[q.type] || ''}</div>
+        <div class="q-card">
+          ${bodyHtml}
+          <div class="q-prompt">${esc(q.prompt)}</div>
+          ${hint}
+        </div>
+        <button class="replay-btn" id="replayBtn">🔊 再听一遍</button>
+        <div class="options">${opts}</div>
+        <div class="feedback" id="feedback"></div>
+      </main>
+      <div class="next-bar">
+        <button class="next-btn" id="nextBtn" style="display:none">${isLast ? '看成绩 →' : '下一题 →'}</button>
+      </div>
+    </div>`;
+
+  $all('.opt').forEach(b => { b.onclick = () => choose(parseInt(b.dataset.i, 10), b); });
+  $('#replayBtn').onclick = () => playB64(q.audio);
+  $('#backBtn').onclick = () => { stopAudio(); renderHome(); };
+  $('#nextBtn').onclick = nextQuestion;
+
+  playB64(q.audio);
+}
+
+function hlText(text, ch) {
+  return esc(text).split(ch).join(`<span class="hl">${ch}</span>`);
+}
+function blankify(text) {
+  return esc(text).replace(/＿/g, '<span class="blank"></span>');
+}
+
+function choose(i, btn) {
+  if (current.answered) return;
+  current.answered = true;
+  const q = current.questions[current.idx];
+  const opts = $all('.opt');
+  const ok = i === q.answer;
+
+  stopAudio();
+  opts.forEach(b => b.classList.add('locked'));
+
+  if (ok) {
+    btn.classList.add('correct');
+    current.firstCorrect++;
+    playUi('ui_correct');
+  } else {
+    btn.classList.add('wrong');
+    opts[q.answer].classList.add('correct');
+    current.wrong.push(q);
+    playUi('ui_wrong');
+  }
+
+  let fb = '';
+  if (q.type === 'meaning') {
+    if (ok) {
+      fb = `<span class="fb-ok">✅ 答对啦！这里的「${esc(q.char)}」是「${esc(q.answerText)}」的意思。</span>`;
+    } else {
+      fb = `<span class="fb-no">正确答案：「${esc(q.answerText)}」</span>
+            <span class="fb-explain">这里的「${esc(q.char)}」是「${esc(q.answerText)}」的意思。</span>`;
+    }
+  } else if (q.type === 'listen') {
+    const word = (q.speech || '').split('。')[0];
+    if (ok) {
+      fb = `<span class="fb-ok">✅ 答对啦！就是「${esc(q.char)}」字${word ? '（' + esc(word) + '）' : ''}。</span>`;
+    } else {
+      fb = `<span class="fb-no">正确答案：「${esc(q.char)}」</span>
+            <span class="fb-explain">${word ? '是「' + esc(word) + '」的「' + esc(q.char) + '」。' : ''}</span>`;
+    }
+  } else {
+    if (ok) {
+      fb = `<span class="fb-ok">✅ 答对啦！填「${esc(q.char)}」。</span>`;
+    } else {
+      fb = `<span class="fb-no">正确答案：「${esc(q.char)}」</span>`;
+    }
+  }
+
+  const fbn = $('#feedback');
+  fbn.innerHTML = fb;
+  fbn.style.display = 'block';
+  $('#nextBtn').style.display = 'block';
+}
+
+function nextQuestion() {
+  current.idx++;
+  if (current.idx >= current.questions.length) {
+    renderResult();
+  } else {
+    renderQuestion();
+  }
+}
+
+/* ================= 结算 ================= */
+function renderResult() {
+  stopAudio();
+  const total = current.questions.length;
+  const acc = total ? current.firstCorrect / total : 0;
+  let stars = acc >= 0.9 ? 3 : acc >= 0.65 ? 2 : 1;
+
+  if (!current.isReview) {
+    const prev = progress.stars[current.level] || 0;
+    if (stars > prev) progress.stars[current.level] = stars;
+    saveProgress();
+  }
+
+  playUi('ui_star' + stars);
+
+  const title = stars === 3 ? '太棒了！' : stars === 2 ? '不错哦！' : '完成啦！';
+  const emoji = stars === 3 ? '🎉' : stars === 2 ? '😊' : '👍';
+  const starStr = '⭐'.repeat(stars) + '☆'.repeat(3 - stars);
+  const wrongCount = current.wrong.length;
+
+  $('#app').innerHTML = `
+    <div class="result">
+      <div class="result-emoji">${emoji}</div>
+      <div class="result-stars">${starStr}</div>
+      <div class="result-title">${title}</div>
+      <div class="result-score">答对 ${current.firstCorrect} / ${total} 题</div>
+      <div class="result-btns">
+        <button class="primary-btn" id="againBtn">再玩一次</button>
+        ${wrongCount ? `<button class="secondary-btn" id="wrongBtn">错题再练（${wrongCount}题）</button>` : ''}
+        ${current.level < LEVEL_COUNT ? `<button class="secondary-btn" id="nextLevelBtn">下一关 →</button>` : ''}
+        <button class="secondary-btn" id="homeBtn">回首页</button>
+      </div>
+      <div class="mini-note">${stars < 3 ? '多玩几次，把字的意思都记住～' : '全对！真厉害！'}</div>
+    </div>`;
+
+  $('#againBtn').onclick = () => startLevel(current.level);
+  const wb = $('#wrongBtn');
+  if (wb) wb.onclick = () => startLevel(current.level, current.wrong, true);
+  const nb = $('#nextLevelBtn');
+  if (nb) nb.onclick = () => startLevel(current.level + 1);
+  $('#homeBtn').onclick = renderHome;
+}
+
+/* ================= PWA ================= */
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('./sw.js').catch(() => {});
+  });
+}
+window.addEventListener('beforeinstallprompt', e => {
+  e.preventDefault();
+  deferredInstallPrompt = e;
+  const ib = $('#installBtn');
+  if (ib) {
+    ib.style.display = '';
+    ib.onclick = () => {
+      deferredInstallPrompt.prompt();
+      deferredInstallPrompt.userChoice.then(() => {
+        deferredInstallPrompt = null;
+        ib.style.display = 'none';
+      });
+    };
+  }
+});
+
+/* ================= 启动 ================= */
+renderHome();
