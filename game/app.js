@@ -52,42 +52,54 @@ function saveProgress() {
 
 /* ================= 音频 ================= */
 let curAudio = null;
-const uiAudio = {};
+let seqToken = 0;
 
 function stopAudio() {
+  seqToken++;
   if (curAudio) { try { curAudio.pause(); } catch (e) {} curAudio = null; }
 }
 
-function playAudioPath(path) {
-  if (!path) return;
+/* 依次播放若干音频路径（如：题干 → 选项1 → 选项2 …）
+   onItem(idx): 当前播到第 idx 个（-1 表示播放结束） */
+function playSequence(paths, onItem) {
   stopAudio();
-  try {
-    curAudio = new Audio('./' + path);
-    curAudio.play().catch(() => {});
-  } catch (e) {}
+  const my = seqToken;
+  const els = paths.map(p => new Audio('./' + p));
+  let i = 0;
+  const next = () => {
+    if (my !== seqToken) return;
+    if (i >= els.length) {
+      if (onItem) { try { onItem(-1); } catch (e) {} }
+      return;
+    }
+    const idx = i++;
+    const a = els[idx];
+    curAudio = a;
+    if (onItem) { try { onItem(idx); } catch (e) {} }
+    a.onended = next;
+    a.onerror = next;
+    try { a.play().catch(() => {}); } catch (e) { next(); }
+  };
+  next();
 }
 
-/* 后台按顺序预取本轮剩余题目的语音（被 Service Worker 缓存） */
+/* 后台预取本轮剩余题目 + 其选项的语音（被 Service Worker 缓存） */
 function prefetchRoundAudio() {
   if (!current) return;
   const qs = current.questions;
-  let i = 1;
+  const urls = [];
+  for (let i = 1; i < qs.length; i++) {
+    urls.push(qs[i].audio);
+    (qs[i].optionAudio || []).forEach(u => urls.push(u));
+  }
+  let k = 0;
   const step = () => {
-    if (!current || current.questions !== qs || i >= qs.length) return;
-    const url = './' + qs[i].audio;
-    i++;
-    fetch(url).catch(() => {}).then(() => setTimeout(step, 150));
+    if (!current || current.questions !== qs || k >= urls.length) return;
+    const url = url0(urls[k++]);
+    fetch(url).catch(() => {}).then(() => setTimeout(step, 120));
   };
+  const url0 = u => './' + u;
   setTimeout(step, 700);
-}
-
-function playUi(name) {
-  stopAudio();
-  try {
-    if (!uiAudio[name]) uiAudio[name] = new Audio('./audio/' + name + '.mp3');
-    uiAudio[name].currentTime = 0;
-    uiAudio[name].play().catch(() => {});
-  } catch (e) {}
 }
 
 /* ================= 数据加载 ================= */
@@ -189,7 +201,8 @@ function showHelp() {
       <h2>怎么玩？</h2>
       <ol>
         <li>点一个关卡，开始闯关</li>
-        <li>每题先听语音，再点答案</li>
+        <li>每题会先念题目，再一个接一个念选项（念到哪个，哪个会亮）</li>
+        <li>每个选项上的 🔊 可以单独听，听完再点选项选答案</li>
         <li>答对有星星，答错没关系，看看正确答案就好</li>
       </ol>
       <p class="install-tip">
@@ -248,7 +261,10 @@ function renderQuestion() {
   const hint = q.type !== 'meaning' && q.pinyin ? `<div class="q-hint">读音：${esc(q.pinyin)}</div>` : '';
 
   const opts = q.options.map((o, i) =>
-    `<button class="opt ${q.type === 'meaning' ? '' : 'opt-char'}" data-i="${i}">${esc(o)}</button>`
+    `<button class="opt ${q.type === 'meaning' ? '' : 'opt-char'}" data-i="${i}">` +
+    `<span class="opt-text">${esc(o)}</span>` +
+    `<span class="opt-spk" data-i="${i}" aria-label="朗读这个选项">🔊</span>` +
+    `</button>`
   ).join('');
 
   const isLast = idx === total - 1;
@@ -278,11 +294,27 @@ function renderQuestion() {
     </div>`;
 
   $all('.opt').forEach(b => { b.onclick = () => choose(parseInt(b.dataset.i, 10), b); });
-  $('#replayBtn').onclick = () => playAudioPath(q.audio);
+  $all('.opt-spk').forEach(sp => {
+    sp.onclick = e => {
+      e.stopPropagation();
+      const i = parseInt(sp.dataset.i, 10);
+      playSequence([q.optionAudio[i]], k => {
+        $all('.opt').forEach((b, j) => b.classList.toggle('reading', k >= 0 && j === i));
+      });
+    };
+  });
+  $('#replayBtn').onclick = () => playQuestionVoice(q);
   $('#backBtn').onclick = () => { stopAudio(); renderHome(); };
   $('#nextBtn').onclick = nextQuestion;
 
-  playAudioPath(q.audio);
+  playQuestionVoice(q);
+}
+
+/* 念题干，然后逐个念选项，同时高亮正在念的选项 */
+function playQuestionVoice(q) {
+  playSequence([q.audio].concat(q.optionAudio || []), idx => {
+    $all('.opt').forEach((b, k) => b.classList.toggle('reading', idx > 0 && k === idx - 1));
+  });
 }
 
 function hlText(text, ch) {
@@ -300,17 +332,17 @@ function choose(i, btn) {
   const ok = i === q.answer;
 
   stopAudio();
-  opts.forEach(b => b.classList.add('locked'));
+  opts.forEach(b => { b.classList.add('locked'); b.classList.remove('reading'); });
 
   if (ok) {
     btn.classList.add('correct');
     current.firstCorrect++;
-    playUi('ui_correct');
+    playSequence(['audio/ui_correct.mp3', q.optionAudio[q.answer]]);
   } else {
     btn.classList.add('wrong');
     opts[q.answer].classList.add('correct');
     current.wrong.push(q);
-    playUi('ui_wrong');
+    playSequence(['audio/ui_wrong.mp3', 'audio/correct_answer.mp3', q.optionAudio[q.answer]]);
   }
 
   let fb = '';
@@ -365,7 +397,7 @@ function renderResult() {
     saveProgress();
   }
 
-  playUi('ui_star' + stars);
+  playSequence(['audio/ui_star' + stars + '.mp3']);
 
   const title = stars === 3 ? '太棒了！' : stars === 2 ? '不错哦！' : '完成啦！';
   const emoji = stars === 3 ? '🎉' : stars === 2 ? '😊' : '👍';
