@@ -182,10 +182,30 @@ function pickQuestions(level) {
 }
 
 /* ================= 首页 ================= */
+let openUnit = 0;
+
 function nextLevelToPlay(stars) {
   for (let n = 1; n <= LEVEL_COUNT; n++) { if (!stars[n]) return n; }
   for (let n = 1; n <= LEVEL_COUNT; n++) { if ((stars[n] || 0) < 3) return n; }
   return 0;
+}
+
+/* 展开某个单元（0 = 全部收起） */
+function setOpenUnit(u, scroll) {
+  openUnit = u;
+  $all('.unit').forEach(div => {
+    const uu = parseInt(div.dataset.unit, 10);
+    const open = uu === openUnit;
+    div.classList.toggle('open', open);
+    const body = div.querySelector('.level-grid');
+    if (body) body.style.display = open ? '' : 'none';
+    const head = div.querySelector('.unit-head');
+    if (head) head.setAttribute('aria-expanded', open ? 'true' : 'false');
+  });
+  if (scroll && u) {
+    const div = document.querySelector('.unit[data-unit="' + u + '"]');
+    if (div) setTimeout(() => { try { div.scrollIntoView({ block: 'start', behavior: 'smooth' }); } catch (e) {} }, 30);
+  }
 }
 
 function renderHome() {
@@ -204,15 +224,18 @@ function renderHome() {
   const totalStars = Object.keys(stars).reduce((s, k) => s + (stars[k] || 0), 0);
   const nextLevel = nextLevelToPlay(stars);
 
-  let gridHtml = '';
+  let unitsHtml = '';
   for (let start = 1; start <= LEVEL_COUNT; start += UNIT_SIZE) {
     const end = Math.min(start + UNIT_SIZE - 1, LEVEL_COUNT);
-    gridHtml += `<div class="unit-title">第 ${start}–${end} 关</div><div class="level-grid">`;
+    const u = Math.ceil(start / UNIT_SIZE);
+    let unitStars = 0;
+    let cards = '';
     for (let n = start; n <= end; n++) {
       const st = stars[n] || 0;
+      unitStars += st;
       const starStr = '⭐'.repeat(st) + '☆'.repeat(3 - st);
       const chars = (LEVEL_META[n - 1] && LEVEL_META[n - 1].chars) || '';
-      gridHtml += `
+      cards += `
         <button class="level-card" data-level="${n}">
           <div class="lv-top">
             <span class="lv-no">第${n}关</span>
@@ -221,7 +244,15 @@ function renderHome() {
           <div class="lv-chars">${esc(chars)}</div>
         </button>`;
     }
-    gridHtml += '</div>';
+    unitsHtml += `
+      <div class="unit" data-unit="${u}">
+        <button class="unit-head" data-unit="${u}" aria-expanded="false">
+          <span class="unit-name">第${start}–${end}关</span>
+          <span class="unit-stars">⭐ ${unitStars}/${(end - start + 1) * 3}</span>
+          <span class="unit-arrow">▾</span>
+        </button>
+        <div class="level-grid" style="display:none">${cards}</div>
+      </div>`;
   }
 
   $('#app').innerHTML = `
@@ -234,7 +265,7 @@ function renderHome() {
       ${nextLevel
         ? `<button class="primary-btn continue-btn" id="continueBtn">继续闯关 · 第${nextLevel}关</button>`
         : `<div class="all-done">🎉 全部通关啦！</div>`}
-      ${gridHtml}
+      ${unitsHtml}
       <footer class="home-foot">
         <button class="link-btn" id="helpBtn">❓ 怎么玩</button>
         <button class="link-btn" id="installBtn" style="display:none">📲 安装到桌面</button>
@@ -244,6 +275,15 @@ function renderHome() {
   $all('.level-card').forEach(b => {
     b.onclick = () => startLevel(parseInt(b.dataset.level, 10));
   });
+  $all('.unit-head').forEach(h => {
+    h.onclick = () => {
+      const u = parseInt(h.dataset.unit, 10);
+      setOpenUnit(openUnit === u ? 0 : u, true);
+    };
+  });
+  // 默认展开当前要玩的那一组
+  const curUnit = nextLevel ? Math.ceil(nextLevel / UNIT_SIZE) : 1;
+  setOpenUnit(curUnit, false);
   const cb = $('#continueBtn');
   if (cb) cb.onclick = () => startLevel(nextLevel);
   $('#helpBtn').onclick = showHelp;
@@ -259,8 +299,13 @@ function renderHome() {
     };
   }
   if (nextLevel) {
-    const el = document.querySelector('.level-card[data-level="' + nextLevel + '"]');
-    if (el) setTimeout(() => { try { el.scrollIntoView({ block: 'center' }); } catch (e) {} }, 100);
+    const udiv = document.querySelector('.unit[data-unit="' + curUnit + '"]');
+    if (udiv) setTimeout(() => {
+      try {
+        const top = udiv.getBoundingClientRect().top;
+        if (top > 240) udiv.scrollIntoView({ block: 'start' });
+      } catch (e) {}
+    }, 80);
     // 后台预取下一关数据，点“继续闯关”时可同步出题
     loadLevel(nextLevel).catch(() => {});
   }
@@ -273,7 +318,8 @@ function showHelp() {
     <div class="modal">
       <h2>怎么玩？</h2>
       <ol>
-        <li>点“继续闯关”，或者点一个关卡，开始闯关</li>
+        <li>点“继续闯关”，或者点开一组关卡，再点一个关卡，开始闯关</li>
+        <li>关卡是一组一组收起来的，点一下「第几关–第几关」的标题就能展开那一组</li>
         <li>每题会先念题目，再一个接一个念选项（念到哪个，哪个会亮）</li>
         <li>每个选项上的 🔊 可以单独听，听完再点选项选答案</li>
         <li>答对有星星，答错没关系，看看正确答案就好</li>
