@@ -37,6 +37,8 @@ button{font-family:inherit;cursor:pointer}
 .star-total .star-icon{margin-right:4px}
 
 .continue-btn{width:100%;letter-spacing:1px}
+.tap-play-btn{display:block;width:100%;margin:14px 0 4px;padding:18px 16px;font-size:26px;font-weight:800;color:#fff;background:#E8964A;border:none;border-radius:18px;box-shadow:0 6px 0 #B96F2A;cursor:pointer}
+.tap-play-btn:active{transform:translateY(3px);box-shadow:0 3px 0 #B96F2A}
 .all-done{text-align:center;font-size:24px;font-weight:800;color:#2E8B57;padding:12px}
 .unit-title{margin:14px 4px 0;font-size:20px;font-weight:800;color:#8B5A2B;letter-spacing:1px}
 .level-grid{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:4px}

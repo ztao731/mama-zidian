@@ -41,34 +41,74 @@ function saveProgress() {
 }
 
 /* ================= 音频 ================= */
-let curAudio = null;
+/* 全站共用一个 audio 元素：在用户手势里 play 过一次之后，后续换 src 再 play 都不会被拦 */
+let audioEl = null;
+let audioUnlocked = false;
 let seqToken = 0;
+const SILENT_WAV = 'data:audio/wav;base64,UklGRrQBAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YZABAACAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICA';
+
+function getAudioEl() {
+  if (!audioEl) {
+    audioEl = new Audio();
+    audioEl.preload = 'auto';
+  }
+  return audioEl;
+}
+
+/* 移动端浏览器（尤其 Safari）要求“用户手势内 play()”才允许出声：
+   在用户点击时同步 play 一下静音音频，激活同一个 audio 元素 */
+function unlockAudio() {
+  if (audioUnlocked) return;
+  const el = getAudioEl();
+  try {
+    el.onended = null; el.onerror = null;
+    el.src = SILENT_WAV;
+    const p = el.play();
+    if (p && p.then) p.then(() => { audioUnlocked = true; }).catch(() => {});
+    else audioUnlocked = true;
+  } catch (e) {}
+}
+document.addEventListener('pointerdown', unlockAudio, { passive: true });
+document.addEventListener('touchstart', unlockAudio, { passive: true });
 
 function stopAudio() {
   seqToken++;
-  if (curAudio) { try { curAudio.pause(); } catch (e) {} curAudio = null; }
+  if (audioEl) {
+    try { audioEl.onended = null; audioEl.onerror = null; audioEl.pause(); } catch (e) {}
+  }
 }
 
 /* 依次播放若干音频路径（如：题干 → 选项1 → 选项2 …）
-   onItem(idx): 当前播到第 idx 个（-1 表示播放结束） */
-function playSequence(paths, onItem) {
+   onItem(idx): 当前播到第 idx 个（-1 表示播放结束）
+   onBlocked(): 浏览器拦截了自动播放时回调 */
+function playSequence(paths, onItem, onBlocked) {
   stopAudio();
   const my = seqToken;
-  const els = paths.map(p => new Audio('./' + p));
+  const el = getAudioEl();
   let i = 0;
   const next = () => {
     if (my !== seqToken) return;
-    if (i >= els.length) {
+    if (i >= paths.length) {
       if (onItem) { try { onItem(-1); } catch (e) {} }
       return;
     }
     const idx = i++;
-    const a = els[idx];
-    curAudio = a;
+    el.onended = next;
+    el.onerror = () => next();
+    el.src = './' + paths[idx];
     if (onItem) { try { onItem(idx); } catch (e) {} }
-    a.onended = next;
-    a.onerror = next;
-    try { a.play().catch(() => {}); } catch (e) { next(); }
+    let p;
+    try { p = el.play(); } catch (e) { next(); return; }
+    if (p && p.then) {
+      p.catch(err => {
+        if (my !== seqToken) return;
+        if (err && err.name === 'NotAllowedError') {
+          if (onBlocked) { try { onBlocked(); } catch (e) {} }
+        } else {
+          next();
+        }
+      });
+    }
   };
   next();
 }
@@ -221,6 +261,8 @@ function renderHome() {
   if (nextLevel) {
     const el = document.querySelector('.level-card[data-level="' + nextLevel + '"]');
     if (el) setTimeout(() => { try { el.scrollIntoView({ block: 'center' }); } catch (e) {} }, 100);
+    // 后台预取下一关数据，点“继续闯关”时可同步出题
+    loadLevel(nextLevel).catch(() => {});
   }
 }
 
@@ -248,16 +290,21 @@ function showHelp() {
 }
 
 /* ================= 开始一关 ================= */
-async function startLevel(n, overrideQuestions, isReview) {
+/* 已缓存的关卡走同步路径：出题和播放都在用户点击的手势栈里，移动端不会被拦 */
+function startLevel(n, overrideQuestions, isReview) {
   stopAudio();
-  $('#app').innerHTML = '<div class="loading">正在打开第' + n + '关…</div>';
-  let level;
-  try {
-    level = await loadLevel(n);
-  } catch (e) {
-    $('#app').innerHTML = '<div class="loading">加载失败，请检查网络后再试<br><br><button class="secondary-btn" onclick="renderHome()">回首页</button></div>';
+  if (levelCache[n]) {
+    beginLevel(n, levelCache[n], overrideQuestions, isReview);
     return;
   }
+  $('#app').innerHTML = '<div class="loading">正在打开第' + n + '关…</div>';
+  loadLevel(n).then(level => beginLevel(n, level, overrideQuestions, isReview))
+    .catch(() => {
+      $('#app').innerHTML = '<div class="loading">加载失败，请检查网络后再试<br><br><button class="secondary-btn" onclick="renderHome()">回首页</button></div>';
+    });
+}
+
+function beginLevel(n, level, overrideQuestions, isReview) {
   const questions = overrideQuestions ? overrideQuestions.slice() : pickQuestions(level);
   current = {
     level: n,
@@ -270,6 +317,8 @@ async function startLevel(n, overrideQuestions, isReview) {
   };
   renderQuestion();
   prefetchRoundAudio();
+  // 后台预取下一关数据，点“下一关”时可以同步出题
+  if (n < LEVEL_COUNT) loadLevel(n + 1).catch(() => {});
 }
 
 /* ================= 答题 ================= */
@@ -316,6 +365,7 @@ function renderQuestion() {
           ${hint}
         </div>
         <button class="replay-btn" id="replayBtn">🔊 再听一遍</button>
+        <button class="tap-play-btn" id="tapPlayBtn" style="display:none">🔊 点这里听题</button>
         <div class="options">${opts}</div>
         <div class="feedback" id="feedback"></div>
       </main>
@@ -335,6 +385,8 @@ function renderQuestion() {
     };
   });
   $('#replayBtn').onclick = () => playQuestionVoice(q);
+  const tapBtn = $('#tapPlayBtn');
+  if (tapBtn) tapBtn.onclick = () => { tapBtn.style.display = 'none'; playQuestionVoice(q); };
   $('#backBtn').onclick = () => { stopAudio(); renderHome(); };
   $('#nextBtn').onclick = nextQuestion;
 
@@ -345,6 +397,10 @@ function renderQuestion() {
 function playQuestionVoice(q) {
   playSequence([q.audio].concat(q.optionAudio || []), idx => {
     $all('.opt').forEach((b, k) => b.classList.toggle('reading', idx > 0 && k === idx - 1));
+  }, () => {
+    /* 自动播放被浏览器拦截（如 iOS Safari），显示“点这里听题”按钮 */
+    const btn = $('#tapPlayBtn');
+    if (btn) btn.style.display = 'block';
   });
 }
 
