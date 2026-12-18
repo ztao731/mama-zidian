@@ -1,4 +1,4 @@
-const CACHE = 'hanzi-game-v1';
+const CACHE = 'hanzi-game-v2';
 
 const CORE = [
   './',

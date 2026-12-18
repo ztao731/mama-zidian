@@ -52,26 +52,33 @@ function saveProgress() {
 
 /* ================= 音频 ================= */
 let curAudio = null;
-let curAudioUrl = null;
 const uiAudio = {};
 
 function stopAudio() {
   if (curAudio) { try { curAudio.pause(); } catch (e) {} curAudio = null; }
-  if (curAudioUrl) { try { URL.revokeObjectURL(curAudioUrl); } catch (e) {} curAudioUrl = null; }
 }
 
-function playB64(b64) {
-  if (!b64) return;
+function playAudioPath(path) {
+  if (!path) return;
   stopAudio();
   try {
-    const bin = atob(b64);
-    const bytes = new Uint8Array(bin.length);
-    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-    const blob = new Blob([bytes], { type: 'audio/mpeg' });
-    curAudioUrl = URL.createObjectURL(blob);
-    curAudio = new Audio(curAudioUrl);
+    curAudio = new Audio('./' + path);
     curAudio.play().catch(() => {});
   } catch (e) {}
+}
+
+/* 后台按顺序预取本轮剩余题目的语音（被 Service Worker 缓存） */
+function prefetchRoundAudio() {
+  if (!current) return;
+  const qs = current.questions;
+  let i = 1;
+  const step = () => {
+    if (!current || current.questions !== qs || i >= qs.length) return;
+    const url = './' + qs[i].audio;
+    i++;
+    fetch(url).catch(() => {}).then(() => setTimeout(step, 150));
+  };
+  setTimeout(step, 700);
 }
 
 function playUi(name) {
@@ -218,6 +225,7 @@ async function startLevel(n, overrideQuestions, isReview) {
     isReview: !!isReview
   };
   renderQuestion();
+  prefetchRoundAudio();
 }
 
 /* ================= 答题 ================= */
@@ -270,11 +278,11 @@ function renderQuestion() {
     </div>`;
 
   $all('.opt').forEach(b => { b.onclick = () => choose(parseInt(b.dataset.i, 10), b); });
-  $('#replayBtn').onclick = () => playB64(q.audio);
+  $('#replayBtn').onclick = () => playAudioPath(q.audio);
   $('#backBtn').onclick = () => { stopAudio(); renderHome(); };
   $('#nextBtn').onclick = nextQuestion;
 
-  playB64(q.audio);
+  playAudioPath(q.audio);
 }
 
 function hlText(text, ch) {
