@@ -1,22 +1,12 @@
 'use strict';
 
 /* ================= 基础设置 ================= */
-const LEVEL_COUNT = 10;
 const ROUND_SIZE = 12;
+const UNIT_SIZE = 10;
 const STORE_KEY = 'hanzi_game_v1';
 
-const LEVEL_CHARS = [
-  '日月山水火人目口手',
-  '木牛羊马鱼鸟虫门',
-  '雨云电田石竹车舟',
-  '休看明林从众尖尘',
-  '男妇家安字名好心',
-  '北信坐友美长短小',
-  '一上下本末刀刃中',
-  '爸妈姐妹草花饭',
-  '你他们做何体',
-  '河海洋洗江湖'
-];
+let LEVEL_META = null;
+let LEVEL_COUNT = 0;
 
 let progress = loadProgress();
 let levelCache = {};
@@ -103,6 +93,16 @@ function prefetchRoundAudio() {
 }
 
 /* ================= 数据加载 ================= */
+async function loadMeta() {
+  if (LEVEL_META) return LEVEL_META;
+  const r = await fetch('./data/meta.json');
+  if (!r.ok) throw new Error('meta fail');
+  const d = await r.json();
+  LEVEL_META = d.levels || d;
+  LEVEL_COUNT = LEVEL_META.length;
+  return LEVEL_META;
+}
+
 async function loadLevel(n) {
   if (levelCache[n]) return levelCache[n];
   const r = await fetch('./data/level' + n + '.json');
@@ -142,34 +142,59 @@ function pickQuestions(level) {
 }
 
 /* ================= 首页 ================= */
+function nextLevelToPlay(stars) {
+  for (let n = 1; n <= LEVEL_COUNT; n++) { if (!stars[n]) return n; }
+  for (let n = 1; n <= LEVEL_COUNT; n++) { if ((stars[n] || 0) < 3) return n; }
+  return 0;
+}
+
 function renderHome() {
   stopAudio();
   current = null;
+
+  if (!LEVEL_META) {
+    $('#app').innerHTML = '<div class="loading">正在加载关卡…</div>';
+    loadMeta().then(renderHome).catch(() => {
+      $('#app').innerHTML = '<div class="loading">加载失败，请检查网络后再试<br><br><button class="secondary-btn" onclick="renderHome()">重试</button></div>';
+    });
+    return;
+  }
+
   const stars = progress.stars || {};
   const totalStars = Object.keys(stars).reduce((s, k) => s + (stars[k] || 0), 0);
+  const nextLevel = nextLevelToPlay(stars);
 
-  let cards = '';
-  for (let n = 1; n <= LEVEL_COUNT; n++) {
-    const st = stars[n] || 0;
-    const starStr = '⭐'.repeat(st) + '☆'.repeat(3 - st);
-    cards += `
-      <button class="level-card" data-level="${n}">
-        <div class="lv-top">
-          <span class="lv-no">第${n}关</span>
-          <span class="lv-stars">${starStr}</span>
-        </div>
-        <div class="lv-chars">${LEVEL_CHARS[n - 1]}</div>
-      </button>`;
+  let gridHtml = '';
+  for (let start = 1; start <= LEVEL_COUNT; start += UNIT_SIZE) {
+    const end = Math.min(start + UNIT_SIZE - 1, LEVEL_COUNT);
+    gridHtml += `<div class="unit-title">第 ${start}–${end} 关</div><div class="level-grid">`;
+    for (let n = start; n <= end; n++) {
+      const st = stars[n] || 0;
+      const starStr = '⭐'.repeat(st) + '☆'.repeat(3 - st);
+      const chars = (LEVEL_META[n - 1] && LEVEL_META[n - 1].chars) || '';
+      gridHtml += `
+        <button class="level-card" data-level="${n}">
+          <div class="lv-top">
+            <span class="lv-no">第${n}关</span>
+            <span class="lv-stars">${starStr}</span>
+          </div>
+          <div class="lv-chars">${esc(chars)}</div>
+        </button>`;
+    }
+    gridHtml += '</div>';
   }
 
   $('#app').innerHTML = `
     <div class="home">
       <header class="home-head">
         <h1>汉字小闯关</h1>
-        <p class="home-sub">玩一玩 · 学汉字</p>
+        <p class="home-sub">完整版 · ${LEVEL_COUNT} 关</p>
       </header>
       <div class="star-total"><span class="star-icon">⭐</span>${totalStars} / ${LEVEL_COUNT * 3}</div>
-      <div class="level-grid">${cards}</div>
+      ${nextLevel
+        ? `<button class="primary-btn continue-btn" id="continueBtn">继续闯关 · 第${nextLevel}关</button>`
+        : `<div class="all-done">🎉 全部通关啦！</div>`}
+      ${gridHtml}
       <footer class="home-foot">
         <button class="link-btn" id="helpBtn">❓ 怎么玩</button>
         <button class="link-btn" id="installBtn" style="display:none">📲 安装到桌面</button>
@@ -179,6 +204,8 @@ function renderHome() {
   $all('.level-card').forEach(b => {
     b.onclick = () => startLevel(parseInt(b.dataset.level, 10));
   });
+  const cb = $('#continueBtn');
+  if (cb) cb.onclick = () => startLevel(nextLevel);
   $('#helpBtn').onclick = showHelp;
   const ib = $('#installBtn');
   if (deferredInstallPrompt) {
@@ -191,6 +218,10 @@ function renderHome() {
       });
     };
   }
+  if (nextLevel) {
+    const el = document.querySelector('.level-card[data-level="' + nextLevel + '"]');
+    if (el) setTimeout(() => { try { el.scrollIntoView({ block: 'center' }); } catch (e) {} }, 100);
+  }
 }
 
 function showHelp() {
@@ -200,7 +231,7 @@ function showHelp() {
     <div class="modal">
       <h2>怎么玩？</h2>
       <ol>
-        <li>点一个关卡，开始闯关</li>
+        <li>点“继续闯关”，或者点一个关卡，开始闯关</li>
         <li>每题会先念题目，再一个接一个念选项（念到哪个，哪个会亮）</li>
         <li>每个选项上的 🔊 可以单独听，听完再点选项选答案</li>
         <li>答对有星星，答错没关系，看看正确答案就好</li>

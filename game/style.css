@@ -36,6 +36,9 @@ button{font-family:inherit;cursor:pointer}
 .star-total{align-self:center;background:#FFF0DC;border-radius:999px;padding:8px 24px;font-size:22px;font-weight:800;color:#B06712}
 .star-total .star-icon{margin-right:4px}
 
+.continue-btn{width:100%;letter-spacing:1px}
+.all-done{text-align:center;font-size:24px;font-weight:800;color:#2E8B57;padding:12px}
+.unit-title{margin:14px 4px 0;font-size:20px;font-weight:800;color:#8B5A2B;letter-spacing:1px}
 .level-grid{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:4px}
 .level-card{
   background:var(--card);border:none;border-radius:20px;

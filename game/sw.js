@@ -1,4 +1,4 @@
-const CACHE = 'hanzi-game-v3';
+const CACHE = 'hanzi-game-v4';
 
 const CORE = [
   './',
@@ -6,6 +6,7 @@ const CORE = [
   './style.css',
   './app.js',
   './manifest.json',
+  './data/meta.json',
   './icons/icon-192.png',
   './icons/icon-512.png',
   './icons/apple-touch-icon.png',
